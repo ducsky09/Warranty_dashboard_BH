@@ -6,6 +6,7 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
 
 <style>
 body{margin:0;font-family:Arial}
@@ -187,6 +188,7 @@ button,input,select{padding:5px;margin-right:5px}
     <span id="zaloTarget" style="font-size:12px;color:#0068ff;margin-right:8px"></span>
     <button onclick="clearZaloSel()" title="Bỏ chọn tất cả">☐ Bỏ chọn</button>
     <input id="alertDay" type="number" placeholder="Cảnh báo &gt; ngày">
+    <select id="khuVuc"></select>
     <select id="truongTram"></select>
     <!-- Bộ lọc chỉ hiển thị ở tab Theo dõi tiến độ -->
     <select id="loaiHangTD" style="display:none">
@@ -202,7 +204,7 @@ button,input,select{padding:5px;margin-right:5px}
     </select>
     <input id="min" type="number" placeholder="Tồn từ">
     <input id="max" type="number" placeholder="Đến">
-    <button onclick="apply()">Lọc</button>
+    <button onclick="exportViewExcel()" id="btnExportView" style="background:#16a34a;color:#fff;border:none;border-radius:4px">📊 Xuất Excel</button>
   </div>
 
   <!-- Dashboard cards -->
@@ -228,7 +230,7 @@ button,input,select{padding:5px;margin-right:5px}
         <th>Phân Loại</th>
         <th>ID Trưởng trạm</th>
         <th>Checklist</th>
-        <th>KPI</th>
+        <th>Khu vực</th>
         <th>Send Zalo<br><input type="checkbox" id="zaloAll" title="Chọn / bỏ chọn tất cả phiếu đang lọc" onchange="zaloToggleAll(this.checked)"></th>
       </tr>
     </thead>
@@ -511,6 +513,7 @@ function clearUpload(){
 // ======================================================
 function init(){
   buildTruongTram();
+  buildKhuVuc();
   if(cfg.mode==='TIENDO' && cfg.tiendoKey){
     mode      = 'TIENDO';
     tiendoKey = cfg.tiendoKey;
@@ -582,6 +585,10 @@ function applyCommonFilters(r, alertDay){
   const tt = document.getElementById('truongTram').value;
   if(tt && r['ID Trưởng trạm'] !== tt) return false;
 
+  r._kv = regionOf(r['ID Trưởng trạm']);
+  const kv = document.getElementById('khuVuc').value;
+  if(kv && r._kv !== kv) return false;
+
   const dCreate = parseDate(r['Ngày tạo phiếu']);
   const td      = ton(dCreate);
   const min     = document.getElementById('min').value;
@@ -624,8 +631,10 @@ function ton(d){
 // ======================================================
 // RENDER TABLE
 // ======================================================
+let renderSeq = 0;
 async function renderTable(reset=false){
-  if(reset){ page=1; document.getElementById('body').innerHTML=''; }
+  if(reset){ renderSeq++; page=1; document.getElementById('body').innerHTML=''; }
+  const mySeq = renderSeq;
   const totalPage = Math.ceil(view.length/PAGE_SIZE);
   const start=(page-1)*PAGE_SIZE, end=page*PAGE_SIZE;
   const show=view.slice(start,end);
@@ -655,10 +664,11 @@ async function renderTable(reset=false){
       <td>${r['Phân loại']||''}</td>
       <td>${r['ID Trưởng trạm']||''}</td>
       <td style="font-weight:bold;color:${count>0?'green':'#999'}">${count||0}</td>
-      <td style="font-weight:bold;color:${r._kpi==='OK'?'blue':'red'}">${r._kpi}</td>
+      <td style="font-weight:bold;color:#0f4c81">${esc(r._kv||'')}</td>
       <td style="text-align:center"><input type="checkbox" data-pbh="${esc(r['Mã phiếu BH']||'')}" ${zaloSel.has(r['Mã phiếu BH'])?'checked':''} onchange="zaloToggle(this)"></td>
     </tr>`;
   }
+  if(mySeq !== renderSeq) return;   // bộ lọc đã đổi trong lúc render -> bỏ lượt cũ
   document.getElementById('body').insertAdjacentHTML('beforeend',html);
   zaloRefreshUI();
   document.getElementById('pageInfo').innerText =
@@ -902,6 +912,201 @@ function buildTruongTram(){
 }
 
 // ======================================================
+// KHU VỰC – suy ra từ 4 ký tự đầu của ID Trưởng trạm
+//   TUQ-3T -> "TUQ-" -> DVTN ;  S022-QLH -> "S022" -> Miền Bắc
+// ======================================================
+const KHU_VUC_UNKNOWN = 'Chưa xác định';
+const KHU_VUC_MAP = {
+  'HO-C':'Tổng Đài CSKH',
+  'S000':'Miền Bắc','S260':'Miền Bắc','S003':'Miền Bắc','S008':'Miền Trung','S009':'Miền Bắc',
+  'S010':'Miền Bắc','S012':'Miền Bắc','S013':'Miền Trung','S015':'Miền Bắc','S016':'Miền Trung',
+  'S244':'Miền Bắc','S018':'Miền Trung','S166':'Miền Bắc','S022':'Miền Bắc','S024':'Miền Bắc',
+  'S366':'Miền Bắc','S044':'Miền Trung','S053':'Miền Bắc','S060':'Miền Bắc','S065':'Miền Trung',
+  'S069':'Miền Bắc','S078':'Miền Bắc','S087':'Miền Bắc','S088':'Miền Trung','S151':'Miền Bắc',
+  'S202':'Miền Trung','S384':'Miền Trung','S224':'Miền Trung','S277':'Miền Trung','S231':'Miền Trung',
+  'S253':'Miền Trung','S274':'Miền Bắc','S311':'Miền Trung','S325':'Miền Trung','S374':'Miền Trung',
+  'L005':'Kho L005',
+  'D000':'DVTN','D003':'Kho LKSC','D005':'DVTN','D006':'DVTN','D004':'DVTN','TUQ-':'DVTN'
+};
+function regionOf(id){
+  const k = String(id||'').trim().toUpperCase().slice(0,4);
+  return KHU_VUC_MAP[k] || KHU_VUC_UNKNOWN;
+}
+function buildKhuVuc(){
+  const s   = document.getElementById('khuVuc');
+  const old = s.value;
+  const set = [...new Set(data.map(x=>regionOf(x['ID Trưởng trạm'])))];
+  set.sort((a,b)=>{
+    if(a===KHU_VUC_UNKNOWN) return 1;
+    if(b===KHU_VUC_UNKNOWN) return -1;
+    return a.localeCompare(b,'vi',{sensitivity:'base'});
+  });
+  s.innerHTML='<option value="">-- Khu vực --</option>' +
+    set.map(t=>`<option value="${esc(t)}">${esc(t)}</option>`).join('');
+  if(set.includes(old)) s.value = old;
+}
+
+// ======================================================
+// LỌC TỨC THÌ – không cần nút "Lọc"
+// ======================================================
+(function(){
+  let timer;
+  const debounced = ()=>{ clearTimeout(timer); timer=setTimeout(apply, 250); };
+  ['khuVuc','truongTram','loaiHangTD','phanLoaiTD'].forEach(id=>
+    document.getElementById(id).addEventListener('change', apply));
+  ['alertDay','min','max'].forEach(id=>
+    document.getElementById(id).addEventListener('input', debounced));
+})();
+
+// ======================================================
+// XUẤT EXCEL – bảng đang lọc (có định dạng đẹp)
+// ======================================================
+async function exportViewExcel(){
+  if(!view.length){ alert('⚠ Không có dữ liệu đang lọc để xuất'); return; }
+  if(typeof ExcelJS === 'undefined'){ alert('⚠ Chưa tải được thư viện ExcelJS (kiểm tra mạng)'); return; }
+  const btn = document.getElementById('btnExportView');
+  const oldTxt = btn.textContent;
+  btn.disabled = true; btn.textContent = '⏳ Đang xuất...';
+  try{
+    if(!checklistDB) await openChecklistDB();
+    const alertDay = +document.getElementById('alertDay').value || cfg.alert || 7;
+
+    // Mô tả bộ lọc đang áp dụng
+    const sel = id=>{ const el=document.getElementById(id); return el && el.value ? el.options[el.selectedIndex].text : ''; };
+    const parts=[];
+    if(mode==='TIENDO') parts.push('Tiến độ: '+(TIENDO_LABEL[tiendoKey]||tiendoKey));
+    if(sel('khuVuc'))     parts.push('Khu vực: '+sel('khuVuc'));
+    if(sel('truongTram')) parts.push('Trưởng trạm: '+sel('truongTram'));
+    if(mode==='TIENDO' && sel('loaiHangTD')) parts.push(sel('loaiHangTD'));
+    if(mode==='TIENDO' && sel('phanLoaiTD')) parts.push('Phân loại: '+sel('phanLoaiTD'));
+    const mn=document.getElementById('min').value, mx=document.getElementById('max').value;
+    if(mn||mx) parts.push(`Tồn ${mn||0} → ${mx||'∞'} ngày`);
+
+    const cols = [
+      {h:'STT',            w:6,  a:'center'},
+      {h:'Tồn (ngày)',     w:11, a:'center'},
+      {h:'Ngày tạo',       w:13, a:'center'},
+      {h:'Mã phiếu',       w:17, a:'left'},
+      {h:'Model',          w:34, a:'left'},
+      {h:'Mã SP',          w:16, a:'left'},
+      {h:'Trạng thái',     w:22, a:'left'},
+      {h:'Phân loại',      w:11, a:'center'},
+      {h:'ID Trưởng trạm', w:16, a:'left'},
+      {h:'Khu vực',        w:17, a:'center'},
+      {h:'Checklist (lần)',w:14, a:'center'}
+    ];
+    const N = cols.length;
+
+    const wb = new ExcelJS.Workbook();
+    wb.creator = 'Dashboard bảo hành';
+    const ws = wb.addWorksheet('Phiếu bảo hành', {
+      views:[{state:'frozen', ySplit:4, showGridLines:false}],
+      pageSetup:{orientation:'landscape', fitToPage:true, fitToWidth:1, fitToHeight:0}
+    });
+    cols.forEach((c,i)=>{ ws.getColumn(i+1).width = c.w; });
+
+    const NAVY='FF0F3D6E', BLUE='FF1F6FB2', ZEBRA='FFF3F8FD', LINE='FFD5DEE8', RED='FFFDE8E8';
+    const thin = {style:'thin', color:{argb:LINE}};
+    const border = {top:thin,left:thin,bottom:thin,right:thin};
+
+    // Dòng 1: tiêu đề
+    ws.mergeCells(1,1,1,N);
+    const t = ws.getCell(1,1);
+    t.value = 'DANH SÁCH PHIẾU BẢO HÀNH ĐANG LỌC';
+    t.font = {name:'Arial', size:16, bold:true, color:{argb:'FFFFFFFF'}};
+    t.fill = {type:'pattern', pattern:'solid', fgColor:{argb:NAVY}};
+    t.alignment = {vertical:'middle', horizontal:'left', indent:1};
+    ws.getRow(1).height = 32;
+
+    // Dòng 2: thông tin bộ lọc
+    ws.mergeCells(2,1,2,N);
+    const info = ws.getCell(2,1);
+    info.value = (parts.length ? parts.join('  •  ') : 'Không áp dụng bộ lọc phụ') ;
+    info.font = {name:'Arial', size:10, italic:true, color:{argb:'FF334155'}};
+    info.fill = {type:'pattern', pattern:'solid', fgColor:{argb:'FFE8F1FA'}};
+    info.alignment = {vertical:'middle', horizontal:'left', indent:1, wrapText:true};
+    ws.getRow(2).height = 20;
+
+    // Dòng 3: tổng hợp
+    ws.mergeCells(3,1,3,N);
+    const sum = ws.getCell(3,1);
+    const nAlert = view.filter(r=>r._ton>alertDay).length;
+    sum.value = `Ngày xuất: ${new Date().toLocaleString('vi-VN')}   |   Tổng: ${view.length.toLocaleString('vi-VN')} phiếu   |   Cảnh báo (tồn > ${alertDay} ngày): ${nAlert.toLocaleString('vi-VN')} phiếu`;
+    sum.font = {name:'Arial', size:10, bold:true, color:{argb:NAVY}};
+    sum.alignment = {vertical:'middle', horizontal:'left', indent:1};
+    ws.getRow(3).height = 20;
+
+    // Dòng 4: header
+    const hr = ws.getRow(4);
+    cols.forEach((c,i)=>{
+      const cell = hr.getCell(i+1);
+      cell.value = c.h;
+      cell.font = {name:'Arial', size:11, bold:true, color:{argb:'FFFFFFFF'}};
+      cell.fill = {type:'pattern', pattern:'solid', fgColor:{argb:BLUE}};
+      cell.alignment = {vertical:'middle', horizontal:'center', wrapText:true};
+      cell.border = border;
+    });
+    hr.height = 26;
+
+    // Dữ liệu
+    const KV_COLOR = {'Miền Bắc':'FFDBEAFE','Miền Trung':'FFFEF3C7','DVTN':'FFDCFCE7',
+                      'Tổng Đài CSKH':'FFEDE9FE','Kho L005':'FFE2E8F0','Kho LKSC':'FFE2E8F0'};
+    let i = 0;
+    for(const r of view){
+      i++;
+      const ck = await getCheckCount(r['Mã phiếu BH']);
+      const d0 = parseDate(r['Ngày tạo phiếu']);
+      // ExcelJS ghi theo UTC -> đổi ngày local thành UTC để không lệch ngày
+      const d  = d0 ? new Date(Date.UTC(d0.getFullYear(), d0.getMonth(), d0.getDate())) : null;
+      const pbh = r['Mã phiếu BH'] || '';
+      const row = ws.addRow([
+        i, r._ton, d || '', pbh,
+        r['Tên SP (Description)']||'', r['Mã SP (Item No)']||'',
+        (r['Trạng thái phiếu BH']||'').trim(), r['Phân loại']||'',
+        r['ID Trưởng trạm']||'', r._kv||'', ck||0
+      ]);
+      row.height = 20;
+      const isAlert = r._ton > alertDay;
+      const bg = isAlert ? RED : (i%2===0 ? ZEBRA : 'FFFFFFFF');
+      cols.forEach((c,j)=>{
+        const cell = row.getCell(j+1);
+        cell.font = {name:'Arial', size:10, color:{argb:'FF1E293B'}};
+        cell.fill = {type:'pattern', pattern:'solid', fgColor:{argb:bg}};
+        cell.alignment = {vertical:'middle', horizontal:c.a, wrapText:false};
+        cell.border = border;
+      });
+      if(d) row.getCell(3).numFmt = 'dd/mm/yyyy';
+      if(isAlert) row.getCell(2).font = {name:'Arial', size:10, bold:true, color:{argb:'FFB91C1C'}};
+      if(ck>0)    row.getCell(11).font = {name:'Arial', size:10, bold:true, color:{argb:'FF15803D'}};
+      const kvCell = row.getCell(10);
+      if(KV_COLOR[r._kv]){
+        kvCell.fill = {type:'pattern', pattern:'solid', fgColor:{argb:KV_COLOR[r._kv]}};
+        kvCell.font = {name:'Arial', size:10, bold:true, color:{argb:NAVY}};
+      }
+      if(pbh){
+        row.getCell(4).value = {text:pbh, hyperlink:'https://baohanh.mediamart.vn/Admin/Warranti/Action/'+pbh.replace('PBH','')};
+        row.getCell(4).font = {name:'Arial', size:10, underline:true, color:{argb:'FF0563C1'}};
+      }
+    }
+
+    ws.autoFilter = {from:{row:4,column:1}, to:{row:4+view.length,column:N}};
+
+    const buf = await wb.xlsx.writeBuffer();
+    const blob = new Blob([buf],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `PhieuBaoHanh_${new Date().toISOString().slice(0,10)}.xlsx`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(()=>URL.revokeObjectURL(a.href), 2000);
+  }catch(err){
+    console.error(err);
+    alert('⚠ Lỗi khi xuất Excel: '+err.message);
+  }finally{
+    btn.disabled = false; btn.textContent = oldTxt;
+  }
+}
+
+// ======================================================
 // CHECKLIST (IndexedDB)
 // ======================================================
 let checklistDB;
@@ -949,10 +1154,10 @@ function getChecklistFull(pbh){
 async function exportKPI(){
   if(!view.length){ alert('⚠ Không có dữ liệu đang lọc để export'); return; }
   if(!checklistDB) await openChecklistDB();
-  const rows=[['ID Trưởng trạm','Mã phiếu BH','Checklist (số lần)','Thời gian checklist lần cuối','KPI']];
+  const rows=[['ID Trưởng trạm','Khu vực','Mã phiếu BH','Checklist (số lần)','Thời gian checklist lần cuối']];
   for(const r of view){
     const ck=await getChecklistFull(r['Mã phiếu BH']);
-    rows.push([r['ID Trưởng trạm']||'', r['Mã phiếu BH'], ck.count, ck.lastTime, r._kpi]);
+    rows.push([r['ID Trưởng trạm']||'', r._kv||'', r['Mã phiếu BH'], ck.count, ck.lastTime]);
   }
   const ws=XLSX.utils.aoa_to_sheet(rows);
   const wb=XLSX.utils.book_new();
